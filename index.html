@@ -841,7 +841,7 @@ function ensureShape(r){
   if(last99&&!last99.簽核&&r.nodes[6]&&r.nodes[6].status==='done'&&r.nodes[6].date)last99.簽核=r.nodes[6].date;
   syncPayStatus(r);
   // 歸檔僅適用已結案：一旦退回（未結案）自動清除歸檔日期
-  if((r.歸檔日期||'').trim() && !isClosed(r)) r.歸檔日期='';
+  if((r.歸檔日期||'').trim() && (!isClosed(r)||isCancelled(r))) r.歸檔日期=''; // 已取消案件不需歸檔
   return r;
 }
 // 節點1（收受委託單）：有工程編號＝完成；並把節點2帶為進行中（進度推進到節點2）
@@ -1863,11 +1863,12 @@ function renderDetail(){
     </div>
     <div class="hint" style="text-align:left">驗收合格日與快捷視窗為同一欄位。驗收合格日與評分需一起填寫或一起清除；只填其一無法儲存。清空驗收合格日（含評分）會讓卡片退回節點6（驗收作業）等待重新輸入。評分限 1～6。</div>
 
-    <div class="section-label">歸檔（結案後作業）</div>
+    ${isCancelled(r)?`<div class="section-label">歸檔（結案後作業）</div>
+    <div class="hint" style="text-align:left">此案已取消委託，不需進行歸檔作業。</div>`:`<div class="section-label">歸檔（結案後作業）</div>
     <div class="field-grid">
       <div class="f"><label>歸檔日期<span class="mhint2">（有值＝已歸檔）</span></label><input type="date" class="code" data-key="歸檔日期" value="${esc(r.歸檔日期||'')}"></div>
     </div>
-    <div class="hint" style="text-align:left">結案後的歸檔作業。歸檔日期有值＝已歸檔、空白＝待歸檔；也可於「已結案案件」頁一鍵歸檔。案件若退回節點看板（清空 99 期簽核完成或取消結案），歸檔日期會自動清除。</div>
+    <div class="hint" style="text-align:left">結案後的歸檔作業。歸檔日期有值＝已歸檔、空白＝待歸檔；也可於「已結案案件」頁一鍵歸檔。案件若退回節點看板（清空 99 期簽核完成或取消結案），歸檔日期會自動清除。</div>`}
 
     <div class="section-label">節點7 付款（各階段獨立追蹤）</div>
     <div class="payrows" id="payrows"></div>
@@ -2312,8 +2313,8 @@ function renderStats(){
     if(kind==='ytdRecv') return ad && ad.slice(0,4)===yStr ? ad : null;
     if(kind==='curFin')  return fd && inSelMonth(fd) ? fd : null;
     if(kind==='ytdFin')  return fd && fd.slice(0,4)===yStr ? fd : null;
-    if(kind==='curArch') return r.歸檔日期 && inSelMonth(r.歸檔日期) ? r.歸檔日期 : null;
-    if(kind==='ytdArch') return r.歸檔日期 && r.歸檔日期.slice(0,4)===yStr ? r.歸檔日期 : null;
+    if(kind==='curArch') return !isCancelled(r) && r.歸檔日期 && inSelMonth(r.歸檔日期) ? r.歸檔日期 : null;
+    if(kind==='ytdArch') return !isCancelled(r) && r.歸檔日期 && r.歸檔日期.slice(0,4)===yStr ? r.歸檔日期 : null;
     return null;
   }
   function statsList(staff,kind){
@@ -2562,7 +2563,9 @@ function renderClosed(){
     const 驗收=(r.nodes[5]&&r.nodes[5].date)||'';
     const dash=v=>{ const s=(v==null?'':String(v)).trim(); return s||'—'; };
     const archived=!!(r.歸檔日期||'').trim();
-    const archCell=archived
+    const archCell=isCancelled(r)
+      ? '<span class="arch-pending">不需歸檔</span>'
+      : archived
       ? '<span class="arch-done">已歸檔</span>'
       : '<span class="arch-pending">待歸檔</span> <button class="arch-btn">歸檔</button>';
     return `<tr data-id="${esc(r.id)}" class="closed-row">
