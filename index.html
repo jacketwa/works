@@ -1653,7 +1653,8 @@ function openQuick(r,i){
   if(i===3){
     const stamp=stampLabel(r);
     ov.querySelector('.quick-body').innerHTML=head+
-      `<div class="quick-row1"><label>決包日期<span class="req">＊</span></label><input id="qAward" type="date" value="${esc(r.決包日期||'')}"></div>
+      `<div class="quick-ocr-row"><button class="btn blue sm" id="qOcr4" type="button">📷 影像辨識填入</button><input type="file" id="qOcrFile4" accept="image/*" style="display:none"><span class="quick-ocr-hint" id="qOcrHint4">貼上決包資料截圖 (Ctrl+V) 或點按鈕選圖，核對工程編號後帶入決包日期／合約到期日／承攬商／合約金額</span></div>
+       <div class="quick-row1"><label>決包日期<span class="req">＊</span></label><input id="qAward" type="date" value="${esc(r.決包日期||'')}"></div>
        <div class="quick-row1"><label>合約到期日<span class="req">＊</span></label><input id="qDue" type="date" value="${esc(r.合約到期日||'')}"></div>
        <div class="quick-row1"><label>承攬商<span class="req">＊</span></label><input id="qVen" type="text" value="${esc(r.承攬商||'')}"></div>
        <div class="quick-row1"><label>合約金額<span class="req">＊</span></label><input id="qAmt" type="text" value="${esc(r.合約金額||'')}" inputmode="numeric"></div>
@@ -1664,6 +1665,36 @@ function openQuick(r,i){
          <button class="qbtn no" id="quickNo" aria-label="取消">${CROSS_I}</button></div>
        <div class="mhint" style="margin:-2px 0 6px 0">決包日期／合約到期日／承攬商／合約金額為必填。「${esc(stamp)}」填入後卡片才會進入節點5（施工）；未填則停在本節點。</div>`+closeRow;
     ov.classList.add('open');
+    { // 節點4 決包資料截圖辨識
+      const hint4=document.getElementById('qOcrHint4');
+      const run4=async(dataUrl)=>{
+        try{
+          hint4.style.color=''; hint4.textContent='辨識中…';
+          const {text,engine,words}=await recognizeImage(dataUrl, m=>{ hint4.textContent=m; });
+          const res=extractContractFields(text, words);
+          const myNo=(r.工程編號||'').trim();
+          if(!res.工程編號 && !(myNo && conNorm(text).replace(/\s/g,'').includes(myNo))){
+            hint4.textContent='未能辨識截圖中的工程編號，無法核對是否為同一工程，未帶入任何資料（'+engine+'）。'; hint4.style.color='var(--overdue)'; return; }
+          if(res.工程編號 && myNo && res.工程編號!==myNo){
+            hint4.textContent='工程編號不一致：截圖為 '+res.工程編號+'，本案為 '+myNo+'，未帶入任何資料。'; hint4.style.color='var(--overdue)';
+            alert('截圖工程編號（'+res.工程編號+'）與本案工程編號（'+myNo+'）不一致，未帶入資料。請確認截圖是否正確。'); return; }
+          const filled=[];
+          if(res.決包日期){ document.getElementById('qAward').value=res.決包日期; filled.push('決包日期'); }
+          if(res.合約到期日){ document.getElementById('qDue').value=res.合約到期日; filled.push('合約到期日'); }
+          if(res.承攬商){ document.getElementById('qVen').value=res.承攬商; filled.push('承攬商'); }
+          if(res.合約金額){ document.getElementById('qAmt').value=res.合約金額; filled.push('合約金額'); }
+          hint4.textContent=filled.length?('✓ 工程編號相符，已帶入：'+filled.join('、')+'（'+engine+'）請核對後按確認'):('工程編號相符，但未擷取到欄位（'+engine+'），請手動輸入');
+          hint4.style.color=filled.length?'var(--done)':'var(--overdue)';
+        }catch(err){ hint4.textContent='辨識失敗：'+String(err&&err.message||err); hint4.style.color='var(--overdue)'; }
+      };
+      const toUrl=file=>new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=rej; fr.readAsDataURL(file); });
+      document.getElementById('qOcr4').onclick=()=>document.getElementById('qOcrFile4').click();
+      document.getElementById('qOcrFile4').onchange=async(e)=>{ const f=e.target.files&&e.target.files[0]; if(f)run4(await toUrl(f)); e.target.value=''; };
+      if(window._qPaste){ document.removeEventListener('paste', window._qPaste); }
+      window._qPaste=async(e)=>{ if(!ov.classList.contains('open')||!document.getElementById('qOcr4')){ document.removeEventListener('paste', window._qPaste); window._qPaste=null; return; }
+        const items=(e.clipboardData||{}).items||[]; for(const it of items){ if(it.type&&it.type.indexOf('image')===0){ const f=it.getAsFile(); if(f){ e.preventDefault(); run4(await toUrl(f)); return; } } } };
+      document.addEventListener('paste', window._qPaste);
+    }
     document.getElementById('quickOk').onclick=async()=>{
       const award=document.getElementById('qAward').value, due=document.getElementById('qDue').value, ven=document.getElementById('qVen').value.trim(), amt=document.getElementById('qAmt').value.trim(), stampV=document.getElementById('qStamp').value;
       if(!award){ alert('「決包日期」為必填，請先填寫。'); document.getElementById('qAward').focus(); return; }
@@ -2975,15 +3006,46 @@ function applyOcr(obj){
 }
 /* 可重用的辨識流程（回傳純文字），供節點1快捷視窗即時辨識使用 */
 async function recognizeImage(dataUrl, statusCb){
-  let text='', engine='';
+  let text='', engine='', words=null;
   if(cfg.sheetUrl && !visionUnavailable){
     statusCb&&statusCb('辨識中（Google Vision）…');
-    try{ const v=await visionOcr(dataUrl); if(v.words&&v.words.length){ text=v.text||buildTextFromWords(v.words); engine='Google Vision'; } else if(v.text){ text=v.text; engine='Google Vision'; } }catch(e){}
+    try{ const v=await visionOcr(dataUrl); if(v.words&&v.words.length){ text=v.text||buildTextFromWords(v.words); words=v.words; engine='Google Vision'; } else if(v.text){ text=v.text; engine='Google Vision'; } }catch(e){}
   }
   if(text==='' && cfg.sheetUrl){ statusCb&&statusCb('辨識中（Google Drive OCR）…'); try{ text=await driveOcr(dataUrl); engine='Google Drive OCR'; }catch(e){} }
   if(text==='' && cfg.ocrKey){ statusCb&&statusCb('辨識中（OCR.space）…'); try{ text=await ocrSpace(dataUrl,cfg.ocrKey); engine='OCR.space'; }catch(e){} }
   if(text===''){ statusCb&&statusCb('離線辨識中（首次需下載模型）…'); text=await tesseractRecognize(dataUrl); engine=engine||'離線'; }
-  return {text, engine};
+  return {text, engine, words};
+}
+/* ===== 節點4 決包資料截圖辨識 ===== */
+const CON_LABELS=['工程編號','變更次別','決包廠商','關係備註','訂約種類','付款選項','免承攬切結簽回','合約開工日','合約完工日','合約修完日','工程分類','決包日','台幣帶料金額','台幣工資金額','台幣合計金額','幣別','匯率','外幣帶料金額','外幣工資金額','外幣決包金額','結案日期','合約編號','決包總金額'];
+const CON_SORT=CON_LABELS.slice().sort((a,b)=>b.length-a.length);
+function conFindLabels(s){ const occ=[]; let i=0; while(i<s.length){ let hit=null; for(const lab of CON_SORT){ if(s.startsWith(lab,i)){hit=lab;break;} } if(hit){occ.push({label:hit,start:i,end:i+hit.length});i+=hit.length;} else i++; } return occ; }
+function conNorm(t){ return (t||'').replace(/\r/g,'').replace(/[０-９]/g,d=>String.fromCharCode(d.charCodeAt(0)-0xFEE0)).replace(/／/g,'/'); }
+/* 取各標籤右側的原始值：座標式（同一行、到下一個標籤為止）優先，純文字切段為備援 */
+function conSegments(text, words){
+  const seg={};
+  if(words&&words.length){
+    const lines=geoGroupLines(words);
+    lines.forEach(L=>{ const s=conNorm(L.words.map(w=>w.t).join(' ')); const occ=conFindLabels(s);
+      occ.forEach((o,k)=>{ const nx=occ[k+1]; const v=s.slice(o.end, nx?nx.start:s.length).trim(); if(v && !seg[o.label]) seg[o.label]=v; }); });
+  }
+  let s=conNorm(text).replace(/[\n\t　]+/g,' ').replace(/ {2,}/g,' ');
+  const occ=conFindLabels(s);
+  occ.forEach((o,k)=>{ const nx=occ[k+1]; const v=s.slice(o.end, nx?nx.start:s.length).trim(); if(v && !seg[o.label]) seg[o.label]=v; });
+  return seg;
+}
+function extractContractFields(text, words){
+  const seg=conSegments(text, words), res={};
+  const date=v=>{ const m=(v||'').replace(/\s/g,'').match(/(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/); return m?normDate(m[1]+'-'+m[2]+'-'+m[3]):''; };
+  if(seg['工程編號']){ const m=seg['工程編號'].replace(/\s/g,'').match(/[0-9A-Za-z*]{6,}/); if(m) res.工程編號=m[0]; }
+  if(seg['決包日']) res.決包日期=date(seg['決包日']);
+  if(seg['合約完工日']) res.合約到期日=date(seg['合約完工日']);
+  if(seg['決包廠商']){ // 取右側中文名稱（略過廠商代號數字）
+    const names=(seg['決包廠商'].replace(/[.…]{2,}|…/g,' ').match(/[一-鿿A-Za-z（）()&]{2,}/g)||[]).filter(x=>/[一-鿿]/.test(x));
+    if(names.length) res.承攬商=names.sort((a,b)=>b.length-a.length)[0];
+  }
+  if(seg['決包總金額']){ const m=seg['決包總金額'].replace(/[,\s]/g,'').match(/\d+(\.\d+)?/); if(m) res.合約金額=String(Math.round(parseFloat(m[0]))); }
+  return res;
 }
 /* 從辨識文字擷取節點1快捷視窗欄位：工程編號 / 工程類別 / 發包工程名稱(工程名稱) / 電腦委託單號 */
 function extractQuickFields(text){
