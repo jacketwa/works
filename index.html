@@ -2653,6 +2653,7 @@ function renderClosed(){
     setTimeout(()=>{ try{dateInp.focus();}catch(e){} },20);
   }; });
 }
+let masterTab='org'; // 主檔子頁籤：org | pay | ven | bid
 function renderMaster(){
   const wrap=document.getElementById('viewMaster'); if(!wrap)return;
   const core=['簽約','材料交付現場','安裝/試車合格','驗收合格'];
@@ -2687,12 +2688,18 @@ function renderMaster(){
     </div>`).join('')||'<div class="mhint">尚未設定任何承攬商連結。</div>';
   wrap.innerHTML=`<div class="panel mpanel">
     <div class="panel-h"><span>主檔維護</span><span class="mc-sync" id="mcSync"></span></div>
-    <div class="msec">
+    <div class="stab-row">
+      <button class="stab ${masterTab==='org'?'on':''}" data-mt="org">人員與單位</button>
+      <button class="stab ${masterTab==='pay'?'on':''}" data-mt="pay">付款與進度</button>
+      <button class="stab ${masterTab==='ven'?'on':''}" data-mt="ven">承攬商</button>
+      <button class="stab ${masterTab==='bid'?'on':''}" data-mt="bid">底價參數</button>
+    </div>
+    <div class="msec" data-mtab="pay">
       <div class="msec-t">付款間隔天數</div>
       <div class="mrow"><input type="number" min="0" id="mGap" class="code" style="width:90px" value="${mcfg.payGapDays}"><span style="font-size:13px">天</span>
         <span class="mhint">上一階段「簽核完成日」＋此天數 ＝ 下一階段可付款日（第一段達成即可付，不受間隔限制）。</span></div>
     </div>
-    <div class="msec">
+    <div class="msec" data-mtab="pay">
       <div class="msec-t">完成階段 → 進度達成日來源（可改對應、可新增）</div>
       ${rows}
       <div class="mrow madd">
@@ -2703,7 +2710,7 @@ function renderMaster(){
       </div>
     </div>
     <div class="mhint" style="margin-top:8px">每個付款階段的「完成階段」對應一個日期來源；當該日期有填，代表此階段付款條件（進度）已達成。此主檔存於 Google Sheet，所有電腦共用同一份。</div>
-    <div class="msec">
+    <div class="msec" data-mtab="org">
       <div class="msec-t">單位歸屬（廠別 / 課別 / 組別）</div>
       <div class="mrow">
         <span style="font-size:13px;font-weight:600;min-width:100px">排除清單</span>
@@ -2714,7 +2721,7 @@ function renderMaster(){
       ${uRows||'<div class="mhint">目前尚無委託單位資料。</div>'}
       <div class="mhint" style="margin-top:6px">系統自動把委託單位歸到「名稱中第一個『廠 / 課 / 組』的所在段落」，並跳過上方排除清單所列詞尾。歸錯時直接修改右側欄位（會標「人工」，之後不再被自動判斷覆蓋）；按「還原自動」可回到自動歸屬。看板與委託明細上方的「所有廠課」篩選即依此歸屬。</div>
     </div>
-    <div class="msec">
+    <div class="msec" data-mtab="org">
       <div class="msec-t">人員名單（經辦人員下拉選項）</div>
       <div id="mStaffList">${(mcfg.staff||[]).map((n,i)=>`<span class="staff-pill" data-i="${i}">${esc(n)}<button class="staff-del" data-i="${i}">✕</button></span>`).join('')||'<span class="mhint">尚無人員，請於下方新增。</span>'}</div>
       <div class="mrow madd">
@@ -2723,7 +2730,7 @@ function renderMaster(){
       </div>
       <div class="mhint" style="margin-top:6px">此名單提供委託明細「經辦人員」下拉使用；存於 Google Sheet 主檔，全公司共用。</div>
     </div>
-    <div class="msec">
+    <div class="msec" data-mtab="bid">
       <div class="msec-t">底價模擬參數（工料分析 → 底價模擬使用）</div>
       <div class="bidcfg-grid">
         <label>工地安全衛生管理費<span class="mhint2">門檻費率（工資×此率是否 &gt; 下限）</span><input type="number" step="any" id="bcGate" class="code" value="${bidCfg().safeGateRate}"></label>
@@ -2734,13 +2741,13 @@ function renderMaster(){
       </div>
       <div class="mhint" style="margin-top:6px">費率以小數輸入（例：0.035 代表 3.5%）。安衛費規則：① 工資×門檻費率 ≤ 下限 → 取下限；② 否則 工資×計算費率 &lt; 門檻金額 → 取門檻金額；③ 以上皆不成立 → 取 工資×計算費率。此參數存於主檔，全公司共用。</div>
     </div>
-    <div class="msec">
+    <div class="msec" data-mtab="ven">
       <div class="msec-t">承攬商連結（同一家公司不同寫法，統計時合併）</div>
       <div class="mhint" style="margin-bottom:6px">依需要自行新增。第一欄為統計時的<b>顯示名稱</b>，第二欄填同一家公司的<b>其他寫法</b>，多個以半形逗號「,」分隔。統計查詢（承攬金額、承攬商在建工程）會將這些名稱合併為顯示名稱計算；不會修改案件上填寫的承攬商。</div>
       ${vRows}
       <button class="btn ghost" id="vgAdd" style="margin-top:6px;font-size:12.5px;padding:6px 12px">＋ 新增承攬商連結</button>
     </div>
-    <div class="msec">
+    <div class="msec" data-mtab="pay">
       <div class="msec-t">付款提醒參數（付款作業送簽／簽核時的提醒門檻）</div>
       <div class="bidcfg-grid">
         <label>規則1 金額門檻<span class="mhint2">費用支出且合約金額 ≥ 此值 → 提醒「須印總價精算修正書」</span><input type="number" step="any" id="pwFee" class="code" value="${payWarnCfg().feeThreshold}"></label>
@@ -2750,6 +2757,9 @@ function renderMaster(){
       <div class="mhint" style="margin-top:6px">規則1 僅在輸入「簽核完成」時檢查；規則2 在輸入「送簽」與「簽核完成」時都檢查。兩條同時成立會合併於同一提醒顯示。此參數存於主檔，全公司共用。</div>
     </div>
   </div>`;
+  // 主檔子頁籤：只顯示目前分類的區塊
+  wrap.querySelectorAll('.msec[data-mtab]').forEach(sec=>{ sec.style.display=(sec.dataset.mtab===masterTab)?'':'none'; });
+  wrap.querySelectorAll('.stab[data-mt]').forEach(b=>{ b.onclick=()=>{ masterTab=b.dataset.mt; renderMaster(); }; });
   document.getElementById('mGap').onchange=async e=>{ const v=parseInt(e.target.value,10); mcfg.payGapDays=isNaN(v)?28:Math.max(0,v); await saveMcfg(); flashMcSync(); };
   wrap.querySelectorAll('.msrc').forEach(sel=>{ sel.onchange=async()=>{ mcfg.milestoneMap[sel.dataset.m]=sel.value; await saveMcfg(); flashMcSync(); }; });
   wrap.querySelectorAll('.mdel').forEach(b=>{ b.onclick=async()=>{ if(!confirm('刪除自訂完成階段「'+b.dataset.m+'」？\n已套用此階段的付款資料不會被刪，但下拉選單將不再有此選項。'))return; delete mcfg.milestoneMap[b.dataset.m]; await saveMcfg(); renderMaster(); }; });
