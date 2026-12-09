@@ -240,6 +240,10 @@
   .madd{margin-top:10px;padding-top:12px;border-top:1px dashed var(--line)}
   .mhint{font-size:12px;color:var(--ink-faint);line-height:1.55}
   .urow{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:7px 0}
+  .vg-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:7px 0}
+  .vg-row input{font-size:13px;border:1px solid var(--line);border-radius:8px;padding:6px 9px}
+  .vg-name{width:200px;font-weight:600}
+  .vg-alias{flex:1;min-width:240px}
   .uname{font-size:13px;min-width:150px;font-weight:600}
   .uarrow{color:var(--ink-faint)}
   .uassign{font-size:13px;border:1px solid var(--line);border-radius:8px;padding:6px 9px;min-width:130px}
@@ -948,9 +952,13 @@ function payCardState(r){
 }
 
 /* ---------- 主檔（付款間隔、完成階段對應表） ---------- */
-function defaultMcfg(){ return {payGapDays:28, milestoneMap:{'簽約':'合約到期日','材料交付現場':'現場施工','安裝/試車合格':'完工','驗收合格':'驗收合格日'}, unitMap:{}, unitExcludes:['總廠','總處','總部','總課','總組'], staff:[], bidCfg:{safeGateRate:0.04, safeRate:0.035, safeMin:1000, safeCap:1200, safeThreshold:29999, profitRate:0.07}, payWarn:{feeThreshold:80000, taxThreshold:200000, taxRate:1.05}, vendorMap:{}}; }
+function defaultMcfg(){ return {payGapDays:28, milestoneMap:{'簽約':'合約到期日','材料交付現場':'現場施工','安裝/試車合格':'完工','驗收合格':'驗收合格日'}, unitMap:{}, unitExcludes:['總廠','總處','總部','總課','總組'], staff:[], bidCfg:{safeGateRate:0.04, safeRate:0.035, safeMin:1000, safeCap:1200, safeThreshold:29999, profitRate:0.07}, payWarn:{feeThreshold:80000, taxThreshold:200000, taxRate:1.05}, vendorGroups:[]}; }
 /* 承攬商連結：原始名稱 → 統一名稱（主檔手動設定，統計時合併為同一家；不改案件原始資料） */
-function vendorCanon(name){ let c=(name||'').trim(); if(!c)return ''; const m=(mcfg&&mcfg.vendorMap)||{}; let g=0; while(m[c]&&m[c]!==c&&g++<8)c=m[c]; return c; }
+function vendorGroups(){ const g=(mcfg&&mcfg.vendorGroups)||[]; return Array.isArray(g)?g:[]; }
+function splitAliases(s){ return String(s||'').split(/[,，、;；]/).map(x=>x.trim()).filter(Boolean); }
+function vendorCanon(name){ const n=(name||'').trim(); if(!n)return '';
+  for(const g of vendorGroups()){ const nm=(g.name||'').trim(); if(!nm)continue; if(n===nm||(g.aliases||[]).includes(n))return nm; }
+  return n; }
 function vendorOf(r){ return vendorCanon(r&&r.承攬商); }
 function bidCfg(){ const b=(mcfg&&mcfg.bidCfg)||{}; return {safeGateRate:b.safeGateRate??0.04, safeRate:b.safeRate??0.035, safeMin:b.safeMin??1000, safeCap:b.safeCap??1200, safeThreshold:b.safeThreshold??29999, profitRate:b.profitRate??0.07}; }
 let mcfg=defaultMcfg();
@@ -1188,9 +1196,14 @@ async function backgroundRefresh(){
     }
   }catch(e){ /* 背景刷新失敗屬非關鍵（本機資料已保存、上次上傳已成功）→ 靜默不報離線，避免誤導；下次存檔的同步會處理真正的連線問題 */ }
 }
-async function loadMcfgLocal(){ try{ const r=await store.get('wo_mcfg'); if(r&&r.value)mcfg=Object.assign(defaultMcfg(),JSON.parse(r.value)); }catch(e){} if(!mcfg.milestoneMap)mcfg.milestoneMap=defaultMcfg().milestoneMap; }
+async function loadMcfgLocal(){ try{ const r=await store.get('wo_mcfg'); if(r&&r.value)mcfg=Object.assign(defaultMcfg(),JSON.parse(r.value)); }catch(e){} if(!mcfg.milestoneMap)mcfg.milestoneMap=defaultMcfg().milestoneMap; migrateVendorMap(); }
+/* 舊版「承攬商連結」(vendorMap 一對一) → 新版群組 (顯示名稱＋其他名稱) */
+function migrateVendorMap(){ const m=mcfg.vendorMap; if(!m||typeof m!=='object'){ delete mcfg.vendorMap; return; } if(!Array.isArray(mcfg.vendorGroups))mcfg.vendorGroups=[];
+  const res=k=>{ let c=k,g=0; while(m[c]&&m[c]!==c&&g++<8)c=m[c]; return c; };
+  Object.keys(m).forEach(a=>{ const nm=res(a); if(!nm||nm===a)return; let grp=mcfg.vendorGroups.find(x=>x.name===nm); if(!grp){ grp={name:nm,aliases:[]}; mcfg.vendorGroups.push(grp); } if(!grp.aliases.includes(a))grp.aliases.push(a); });
+  delete mcfg.vendorMap; }
 async function saveMcfgLocal(){ try{ await store.set('wo_mcfg',JSON.stringify(mcfg)); }catch(e){} }
-async function pullMcfgFromSheet(){ if(!cfg.sheetUrl)return; try{ const d=await callGet('getconfig'); if(d.config&&d.config.milestoneMap){ mcfg=Object.assign(defaultMcfg(),d.config); await saveMcfgLocal(); } }catch(e){} }
+async function pullMcfgFromSheet(){ if(!cfg.sheetUrl)return; try{ const d=await callGet('getconfig'); if(d.config&&d.config.milestoneMap){ mcfg=Object.assign(defaultMcfg(),d.config); migrateVendorMap(); await saveMcfgLocal(); } }catch(e){} }
 async function saveMcfg(){ await saveMcfgLocal(); if(cfg.sheetUrl){ try{ await callScript({action:'setconfig',config:mcfg}); }catch(e){} } }
 function seed(){
   const n=newNodes();
@@ -2665,17 +2678,13 @@ function renderMaster(){
       <button class="urestore" data-u="${esc(u)}" ${manual?'':'disabled'}>還原自動</button>
     </div>`;
   }).join('');
-  // 承攬商連結：列出所有案件中出現過的原始承攬商名稱
-  const vCount={}; records.forEach(r=>{ const v=(r.承攬商||'').trim(); if(v)vCount[v]=(vCount[v]||0)+1; });
-  const rawVendors=Object.keys(vCount).sort((a,b)=>a.localeCompare(b,'zh'));
-  const vmap=mcfg.vendorMap||{};
-  const vendorDL=`<datalist id="vendorDL">${rawVendors.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`;
-  const vRows=rawVendors.map(v=>{ const linked=!!(vmap[v]&&vmap[v]!==v); const canon=vendorCanon(v);
-    return `<div class="urow">
-      <span class="uname">${esc(v)} <span class="mhint2">（${vCount[v]} 件）</span></span><span class="uarrow">→</span>
-      <input class="uassign vassign" list="vendorDL" data-v="${esc(v)}" value="${linked?esc(vmap[v]):''}" placeholder="（不連結，維持本名）">
-      ${linked?`<span class="usrc src-man">統計為「${esc(canon)}」</span><button class="urestore vrestore" data-v="${esc(v)}">取消連結</button>`:''}
-    </div>`; }).join('')||'<div class="mhint">目前尚無任何承攬商資料。</div>';
+  // 承攬商連結：使用者自行新增的群組（顯示名稱 ＋ 以逗號分隔的其他名稱）
+  const vRows=vendorGroups().map((g,i)=>`<div class="vg-row">
+      <input class="vg-name" data-i="${i}" value="${esc(g.name||'')}" placeholder="顯示名稱（例：AA有限公司）">
+      <span class="uarrow">←</span>
+      <input class="vg-alias" data-i="${i}" value="${esc((g.aliases||[]).join(','))}" placeholder="其他名稱，以 , 分隔（例：AA,AA公司）">
+      <button class="urestore vg-del" data-i="${i}">刪除</button>
+    </div>`).join('')||'<div class="mhint">尚未設定任何承攬商連結。</div>';
   wrap.innerHTML=`<div class="panel mpanel">
     <div class="panel-h"><span>主檔維護</span><span class="mc-sync" id="mcSync"></span></div>
     <div class="msec">
@@ -2727,8 +2736,9 @@ function renderMaster(){
     </div>
     <div class="msec">
       <div class="msec-t">承攬商連結（同一家公司不同寫法，統計時合併）</div>
-      <div class="mhint" style="margin-bottom:6px">例如「AA」與「AA有限公司」為同一家：在「AA」右側輸入或選擇「AA有限公司」，統計查詢（承攬金額、承攬商在建工程）就會合併計算。只影響統計，不會修改案件上填寫的承攬商名稱。右側留空＝不連結。</div>
-      ${vendorDL}${vRows}
+      <div class="mhint" style="margin-bottom:6px">依需要自行新增。第一欄為統計時的<b>顯示名稱</b>，第二欄填同一家公司的<b>其他寫法</b>，多個以半形逗號「,」分隔。統計查詢（承攬金額、承攬商在建工程）會將這些名稱合併為顯示名稱計算；不會修改案件上填寫的承攬商。</div>
+      ${vRows}
+      <button class="btn ghost" id="vgAdd" style="margin-top:6px;font-size:12.5px;padding:6px 12px">＋ 新增承攬商連結</button>
     </div>
     <div class="msec">
       <div class="msec-t">付款提醒參數（付款作業送簽／簽核時的提醒門檻）</div>
@@ -2746,18 +2756,19 @@ function renderMaster(){
   document.getElementById('mAdd').onclick=async()=>{ const nm=document.getElementById('mNewName').value.trim(); const sc=document.getElementById('mNewSrc').value;
     if(!nm){ alert('請輸入完成階段名稱'); return; } if(mcfg.milestoneMap[nm]){ alert('已有相同名稱的完成階段'); return; }
     mcfg.milestoneMap[nm]=sc; await saveMcfg(); renderMaster(); };
-  wrap.querySelectorAll('.uassign:not(.vassign)').forEach(inp=>{ inp.onchange=async()=>{ const u=inp.dataset.u, v=inp.value.trim();
+  wrap.querySelectorAll('.uassign').forEach(inp=>{ inp.onchange=async()=>{ const u=inp.dataset.u, v=inp.value.trim();
     if(v && v!==deriveUnit(u)) mcfg.unitMap[u]=v; else delete mcfg.unitMap[u];
     await saveMcfg(); renderMaster(); }; });
-  wrap.querySelectorAll('.urestore:not(.vrestore)').forEach(b=>{ b.onclick=async()=>{ delete mcfg.unitMap[b.dataset.u]; await saveMcfg(); renderMaster(); }; });
-  wrap.querySelectorAll('.vassign').forEach(inp=>{ inp.onchange=async()=>{ const v=inp.dataset.v, t=inp.value.trim(); if(!mcfg.vendorMap)mcfg.vendorMap={};
-    if(!t||t===v){ delete mcfg.vendorMap[v]; }
-    else{ // 防止循環連結（A→B 且 B→…→A）
-      let c=t,g=0; while(mcfg.vendorMap[c]&&g++<8){ if(mcfg.vendorMap[c]===v||c===v)break; c=mcfg.vendorMap[c]; }
-      if(c===v||vendorCanon(t)===v){ alert('「'+t+'」已連結到「'+v+'」，不能再反向連結（會形成循環）。'); renderMaster(); return; }
-      mcfg.vendorMap[v]=t; }
-    await saveMcfg(); renderMaster(); }; });
-  wrap.querySelectorAll('.vrestore').forEach(b=>{ b.onclick=async()=>{ if(mcfg.vendorMap)delete mcfg.vendorMap[b.dataset.v]; await saveMcfg(); renderMaster(); }; });
+  wrap.querySelectorAll('.urestore:not(.vg-del)').forEach(b=>{ b.onclick=async()=>{ delete mcfg.unitMap[b.dataset.u]; await saveMcfg(); renderMaster(); }; });
+  { const vgSave=async()=>{ await saveMcfg(); flashMcSync(); };
+    const dupCheck=(i)=>{ const g=mcfg.vendorGroups[i]; const mine=[g.name,...(g.aliases||[])].filter(Boolean);
+      const clash=[]; mcfg.vendorGroups.forEach((o,j)=>{ if(j===i)return; [o.name,...(o.aliases||[])].forEach(n=>{ if(n&&mine.includes(n))clash.push(n+'（已在「'+o.name+'」）'); }); });
+      if(clash.length)alert('以下名稱已出現在其他連結，統計時會以先設定的那一組為準：\n'+clash.join('\n')); };
+    wrap.querySelectorAll('.vg-name').forEach(inp=>{ inp.onchange=async()=>{ const i=+inp.dataset.i; mcfg.vendorGroups[i].name=inp.value.trim(); dupCheck(i); await vgSave(); }; });
+    wrap.querySelectorAll('.vg-alias').forEach(inp=>{ inp.onchange=async()=>{ const i=+inp.dataset.i; const g=mcfg.vendorGroups[i]; g.aliases=[...new Set(splitAliases(inp.value).filter(a=>a!==g.name))]; inp.value=g.aliases.join(','); dupCheck(i); await vgSave(); }; });
+    wrap.querySelectorAll('.vg-del').forEach(b=>{ b.onclick=async()=>{ const i=+b.dataset.i; const g=mcfg.vendorGroups[i]; if(!confirm('刪除承攬商連結「'+(g.name||'（未命名）')+'」？'))return; mcfg.vendorGroups.splice(i,1); await saveMcfg(); renderMaster(); }; });
+    const add=document.getElementById('vgAdd'); if(add)add.onclick=()=>{ if(!Array.isArray(mcfg.vendorGroups))mcfg.vendorGroups=[]; mcfg.vendorGroups.push({name:'',aliases:[]}); renderMaster(); setTimeout(()=>{ const ns=document.querySelectorAll('.vg-name'); if(ns.length)ns[ns.length-1].focus(); },30); };
+  }
   document.getElementById('mExc').onchange=async e=>{ mcfg.unitExcludes=e.target.value.split(/[、,，\s]+/).map(s=>s.trim()).filter(Boolean); await saveMcfg(); flashMcSync(); renderMaster(); };
   document.getElementById('mAddStaff').onclick=async()=>{ const nm=document.getElementById('mNewStaff').value.trim(); if(!nm){alert('請輸入姓名');return;} if(!Array.isArray(mcfg.staff))mcfg.staff=[]; if(mcfg.staff.includes(nm)){alert('此人員已存在');return;} mcfg.staff.push(nm); await saveMcfg(); renderMaster(); };
   wrap.querySelectorAll('.staff-del').forEach(b=>{ b.onclick=async()=>{ const i=+b.dataset.i, nm=mcfg.staff[i]; if(!confirm('刪除人員「'+nm+'」？\n已指派此人員的案子不會被清除，但下拉選單將不再顯示。'))return; mcfg.staff.splice(i,1); await saveMcfg(); renderMaster(); }; });
